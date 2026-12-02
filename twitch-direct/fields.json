@@ -1,0 +1,16 @@
+{
+    "twitchChannel": {
+        "label": "Канал Twitch (имя канала, например chyna)",
+        "type": "textfield",
+        "value": ""
+    },
+    "showStatus": {
+        "label": "Строка состояния подключения",
+        "type": "dropdown",
+        "value": "show",
+        "options": {
+            "show": "Показывать",
+            "hide": "Скрыть"
+        }
+    }
+}
