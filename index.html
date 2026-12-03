@@ -72,13 +72,24 @@
         </div></div>
     <button class="ghost" id="src-reset">Положение из стиля</button>
 
-    <h2>Streamlabs</h2>
+    <h2>Общие (как в Streamlabs)</h2>
     <div class="row"><span>Размер шрифта <output id="fs-v"></output></span><input id="fs" type="range" min="12" max="48" value="24"></div>
     <div class="row"><span>Скрывать после <output id="hide-v"></output></span><input id="hide" type="range" min="0" max="60" value="0"></div>
 
     <h2>Поля стиля (fields.json)</h2>
     <div id="fields"><span style="color:var(--dim)">нет полей</span></div>
     <button class="ghost" id="reset">Сбросить к оригиналу</button>
+
+    <h2>OBS без Streamlabs</h2>
+    <div class="row"><span>Канал Twitch</span><input id="channel" type="text" placeholder="например, chyna"></div>
+    <label class="check"><input id="live" type="checkbox"> живой чат канала в превью</label>
+    <div class="row" style="margin-top:10px"><span>Скрывать ники (через запятую)</span><input id="ignore" type="text" placeholder="nightbot, streamelements"></div>
+    <label class="check" style="margin:-2px 0 10px"><input id="cmd" type="checkbox"> скрывать команды (сообщения с !)</label>
+    <div class="row"><span>Строка подключения</span>
+        <select id="tstatus"><option value="auto">только при проблемах</option><option value="always">всегда</option><option value="never">никогда</option></select></div>
+    <div class="btns"><button id="copy-obs">Скопировать ссылку для OBS</button></div>
+    <div class="row" style="margin-top:8px"><input id="obs-link" type="text" readonly placeholder="здесь появится ссылка"></div>
+    <div class="row"><span>Загрузить настройки из ссылки</span><input id="paste" type="text" placeholder="вставь ссылку для OBS сюда"></div>
 
     <h2>Сообщения</h2>
     <div class="btns">
@@ -142,7 +153,7 @@ async function githubSource() {
     const styles = [...paths].filter(p => p.endsWith('/' + FILES.html) && p.split('/').length === 2).map(p => p.split('/')[0]);
     $('ref').innerHTML = branches.map(b => `<option${b.name === ref ? ' selected' : ''}>${b.name}</option>`).join('');
     return {
-        styles, paths,
+        styles, paths, ref, sha, defaultBranch: info.default_branch,
         url: (style, file) => `https://raw.githubusercontent.com/${REPO}/${sha}/${style}/${file}`,
         has: (style, file) => paths.has(`${style}/${file}`),
         label: `<a href="https://github.com/${REPO}/tree/${encodeURIComponent(ref)}" target="_blank">${REPO}</a> · ${ref} · ${sha.slice(0, 7)}`,
@@ -275,9 +286,89 @@ function build() {
     const sub = t => t.replace(/\{(\w+)\}/g, (m, k) => k in vals ? vals[k] : m);
     const frame = $('chat');
     placeSource();
+    $('obs-link').value = '';
+    if (liveMode()) {
+        /* the real overlay page with the channel's live chat, exactly as OBS will show it */
+        frame.removeAttribute('srcdoc');
+        frame.src = overlayUrl(true);
+        return;
+    }
+    frame.removeAttribute('src');
     frame.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><style>${sub(files.css)}</style></head><body>${sub(files.html)}
 <script>${esc(sub(files.js))}<\/script><script>${EMULATOR}<\/script></body></html>`;
 }
+
+/* ---------- OBS without Streamlabs: overlay.html link ---------- */
+
+/* "https://twitch.tv/Chyna" or "#chyna" → "chyna" */
+const channelValue = () => $('channel').value.trim().toLowerCase()
+    .replace(/^.*twitch\.tv\//, '').replace(/^#/, '').replace(/[^a-z0-9_].*$/, '');
+const liveMode = () => $('live').checked && !!channelValue();
+
+/* only what differs from the defaults goes into the link */
+function overlayUrl(preview) {
+    const url = new URL('overlay.html', location.href);
+    const p = url.searchParams;
+    p.set('style', $('style').value);
+    if (channelValue()) p.set('channel', channelValue());
+    if (+$('fs').value !== 24) p.set('fs', $('fs').value);
+    if (+$('hide').value) p.set('hide', $('hide').value);
+    for (const [k, f] of Object.entries(fields)) {
+        if (String(values[k]) !== String(f.value)) p.set(k, values[k]);
+    }
+    const ignore = $('ignore').value.split(/[\s,;]+/).filter(Boolean).join(',');
+    if (ignore) p.set('ignore', ignore);
+    if ($('cmd').checked) p.set('cmd', '1');
+    if ($('tstatus').value !== 'auto') p.set('status', $('tstatus').value);
+    /* files of the selected branch: the preview pins the exact commit,
+       the OBS link names the branch only if it isn't the main one */
+    if (source && source.sha) {
+        if (preview) p.set('ref', source.sha);
+        else if (source.ref !== source.defaultBranch) p.set('ref', source.ref);
+    }
+    if (params.get('repo')) p.set('repo', params.get('repo'));
+    return url.href;
+}
+
+$('copy-obs').onclick = async () => {
+    if (!channelValue()) { status('Сначала укажи канал Twitch'); $('channel').focus(); return; }
+    const link = overlayUrl(false);
+    $('obs-link').value = link;
+    try {
+        await navigator.clipboard.writeText(link);
+        status('Ссылка скопирована. В OBS: Источник → Браузер → URL. Размер источника — как рамка на превью: ' + SOURCE.w + ' × ' + SOURCE.h + '.');
+    } catch (e) {
+        $('obs-link').select();
+        status('Не удалось скопировать автоматически — ссылка выделена, скопируй её (Ctrl+C).');
+    }
+};
+$('obs-link').onfocus = e => e.target.select();
+
+/* a pasted OBS link → its settings become this page's settings */
+$('paste').addEventListener('input', e => {
+    let pasted;
+    try { pasted = new URL(e.target.value.trim()); } catch (err) { return; }
+    const next = new URLSearchParams();
+    if (params.get('repo')) next.set('repo', params.get('repo'));
+    if (params.get('ref')) next.set('ref', params.get('ref'));
+    if (params.get('styles')) next.set('styles', params.get('styles'));
+    for (const [k, v] of pasted.searchParams) {
+        if (k !== 'repo' && !(k === 'ref' && /^[0-9a-f]{40}$/.test(v))) next.set(k, v);
+    }
+    if (next.get('channel')) next.set('live', '1');
+    location.search = '?' + next;
+});
+
+for (const id of ['channel', 'ignore']) {
+    $(id).value = params.get(id) || '';
+    $(id).addEventListener('change', () => { setParam(id, $(id).value.trim()); build(); });
+}
+$('live').checked = params.get('live') === '1';
+$('cmd').checked = params.get('cmd') === '1';
+$('tstatus').value = ['always', 'never'].includes(params.get('status')) ? params.get('status') : 'auto';
+$('live').onchange = () => { setParam('live', $('live').checked ? '1' : null); build(); };
+$('cmd').onchange = () => { setParam('cmd', $('cmd').checked ? '1' : null); build(); };
+$('tstatus').onchange = () => { setParam('status', $('tstatus').value === 'auto' ? null : $('tstatus').value); build(); };
 
 let scale = 1;
 function fit() {

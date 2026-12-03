@@ -1,0 +1,154 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Chat overlay</title>
+<!--
+    Chat overlay for an OBS "Browser" source — without Streamlabs.
+
+    overlay.html?style=floating-label&channel=chyna&fs=24&hide=30&nickColor=twitch
+        style    style folder (default: floating-label)
+        channel  Twitch channel (required)
+        fs       font size in px (Streamlabs' "Font size"; default 24)
+        hide     hide messages after N seconds (0 = never; default 0)
+        ignore   nicks to hide, comma-separated (bots)
+        cmd      1 = hide messages starting with "!"
+        status   auto (show only while connecting / on problems) | always | never
+        ref      branch or commit to take the style from (for testing; default: files next to this page)
+        <field>  any field from the style's fields.json
+
+    The link is made by the preview page (index.html), button "Скопировать ссылку для OBS".
+-->
+<style>
+    #tc-status {
+        position: fixed;
+        top: 48px;                 /* below the faded top edge some styles have */
+        left: 8px;
+        z-index: 2147483647;
+        font: 400 12px/1.4 'Segoe UI', Arial, sans-serif;
+        color: #fff;
+        padding: 3px 8px;
+        border-radius: 6px;
+        background: rgba(20, 26, 45, 0.75);
+        text-shadow: none;
+    }
+    #tc-status[hidden] { display: none; }
+    #tc-status .dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #f5a623; }
+    #tc-status.ok .dot { background: #3ec46d; }
+    #tc-status.bad .dot { background: #e5484d; }
+</style>
+</head>
+<body>
+<script src="overlay.js"></script>
+<script>
+(async () => {
+    const params = new URLSearchParams(location.search);
+    const DEFAULT_STYLE = 'floating-label';
+    const REPO = params.get('repo') || detectRepo() || 'demusenko-n/showcase-profiles-streamlabs-chat';
+
+    function detectRepo() {
+        const m = location.hostname.match(/^([^.]+)\.github\.io$/i);
+        if (!m) return null;
+        const first = location.pathname.split('/').filter(Boolean)[0];
+        return `${m[1]}/${first || m[1] + '.github.io'}`;
+    }
+
+    const statusEl = document.createElement('div');
+    statusEl.id = 'tc-status';
+    document.body.append(statusEl);
+    const fail = text => {
+        statusEl.className = 'bad';
+        statusEl.innerHTML = '<span class="dot"></span>';
+        statusEl.append(text);
+        console.error('[overlay]', text);
+    };
+
+    const style = params.get('style') || DEFAULT_STYLE;
+    if (!/^[\w.-]+$/.test(style)) return fail('Неверное имя стиля');
+
+    /* style files: next to this page, or from GitHub at ?ref= (a branch or commit) */
+    const ref = params.get('ref');
+    const base = ref
+        ? `https://raw.githubusercontent.com/${REPO}/${ref.split('/').map(encodeURIComponent).join('/')}/${style}/`
+        : `${style}/`;
+    const read = async name => {
+        try {
+            const r = await fetch(base + name, { cache: 'no-cache' });
+            return r.ok ? await r.text() : null;
+        } catch (e) {
+            return null;
+        }
+    };
+
+    const [html, css, js, mainJs, fieldsJson] = await Promise.all(
+        ['chat.html', 'chat.css', 'chat.js', 'main.js', 'fields.json'].map(read)
+    );
+    if (html === null) return fail(`Стиль «${style}» не найден`);
+
+    /* ---------- values for {placeholders}: fields.json defaults, overridden by the link ---------- */
+    let fields = {};
+    try { fields = fieldsJson ? JSON.parse(fieldsJson) : {}; } catch (e) { fields = {}; }
+
+    /* values from a link are checked, so a link can't inject markup */
+    const clean = s => String(s).replace(/[<>"'`{}\\]/g, '');
+    const values = {};
+    for (const [key, f] of Object.entries(fields)) {
+        let v = params.has(key) ? params.get(key) : f.value;
+        if (f.type === 'dropdown') {
+            if (!(v in (f.options || {}))) v = f.value;
+        } else if (f.type === 'slider') {
+            v = Number(v);
+            if (!isFinite(v)) v = f.value;
+            v = Math.min(f.max ?? v, Math.max(f.min ?? v, v));
+        } else {
+            v = clean(v ?? '');
+        }
+        values[key] = v;
+    }
+
+    const fs = Math.min(96, Math.max(8, parseInt(params.get('fs'), 10) || 24));
+    const hide = Math.max(0, parseInt(params.get('hide'), 10) || 0);
+    values.font_size = fs + 'px';
+    values.message_hide_delay = hide ? hide + 's' : '999999s';
+
+    /* the template's own placeholders are filled per message, not here */
+    const TEMPLATE_KEYS = new Set(['from', 'messageId', 'color', 'message']);
+    const sub = t => (t || '').replace(/\{(\w+)\}/g, (m, k) => !TEMPLATE_KEYS.has(k) && k in values ? values[k] : m);
+
+    /* ---------- build the page like Streamlabs does: CSS, HTML, then the style's JS ---------- */
+    const styleEl = document.createElement('style');
+    styleEl.textContent = sub(css);
+    document.head.append(styleEl);
+
+    const holder = document.createElement('div');
+    holder.innerHTML = sub(html);
+    document.body.prepend(...holder.childNodes);
+
+    const code = js ?? mainJs;
+    if (code) {
+        const script = document.createElement('script');
+        script.textContent = sub(code);
+        document.body.append(script);
+    }
+
+    const log = document.getElementById('log');
+    const template = document.getElementById('chatlist_item');
+    if (!log || !template) return fail('В стиле нет #log или #chatlist_item');
+
+    const channel = (params.get('channel') || '')
+        .trim().toLowerCase()
+        .replace(/^.*twitch\.tv\//, '').replace(/^#/, '').replace(/[^a-z0-9_].*$/, '');
+
+    window.startTwitchChat({
+        log,
+        template,
+        channel,
+        statusEl,
+        statusMode: ['auto', 'always', 'never'].includes(params.get('status')) ? params.get('status') : 'auto',
+        ignore: (params.get('ignore') || '').toLowerCase().split(/[\s,;]+/).map(s => s.replace(/^@/, '')).filter(Boolean),
+        hideCommands: params.get('cmd') === '1'
+    });
+})();
+</script>
+</body>
+</html>
