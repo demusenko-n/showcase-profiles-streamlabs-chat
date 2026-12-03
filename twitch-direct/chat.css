@@ -1,0 +1,124 @@
+/*
+ * Twitch direct — test widget. Plain look, close to the stock Streamlabs chat.
+ * Messages come from Twitch IRC, not from Streamlabs.
+ */
+
+* {
+    box-sizing: border-box;
+}
+
+html, body {
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+}
+
+body {
+    background: transparent;
+    font-family: 'Roboto', 'Segoe UI', Arial, sans-serif;
+    font-weight: 700;
+    font-size: 16px;
+    color: #ffffff;
+    text-shadow: 0 0 2px #000, 0 0 3px #000;
+}
+
+/* Streamlabs' own messages are not shown in this test */
+#log {
+    display: none;
+}
+
+#twitch {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 0.5em;
+}
+
+#twitch > div {
+    padding: 0.2em 0;
+    line-height: 1.4;
+    word-wrap: break-word;
+    animation: fadeOut 0.5s ease {message_hide_delay} forwards;
+}
+
+#twitch > div.deleted {
+    display: none;
+}
+
+#twitch .badge {
+    height: 1em;
+    vertical-align: -0.12em;
+    margin-right: 0.2em;
+}
+
+#twitch .name::after {
+    content: ':';
+}
+
+#twitch > div.action .name::after {
+    content: '';
+}
+
+#twitch > div.action .message {
+    font-style: italic;
+}
+
+#twitch .emote img {
+    height: 1.6em;
+    vertical-align: middle;
+}
+
+#twitch .reply {
+    display: block;
+    font-size: 0.8em;
+    font-weight: 400;
+    opacity: 0.75;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+#twitch .reply::before {
+    content: '↳ ';
+}
+
+#status {
+    position: absolute;
+    top: 0.3em;
+    left: 0.5em;
+    font-size: 11px;
+    font-weight: 400;
+    padding: 0.2em 0.5em;
+    border-radius: 0.4em;
+    background: rgba(0, 0, 0, 0.55);
+    text-shadow: none;
+}
+
+#status:empty,
+#status.hidden {
+    display: none;
+}
+
+#status .dot {
+    display: inline-block;
+    width: 0.6em;
+    height: 0.6em;
+    margin-right: 0.4em;
+    border-radius: 50%;
+    background: #f5a623;
+}
+
+#status.ok .dot {
+    background: #3ec46d;
+}
+
+#status.bad .dot {
+    background: #e5484d;
+}
+
+@keyframes fadeOut {
+    to {
+        opacity: 0;
+    }
+}
