@@ -296,6 +296,14 @@ window.startTwitchChat = function startTwitchChat(cfg) {
         }
 
         row.dataset.badges = msg.tags.badges || '';
+
+        const parentId = msg.tags['reply-parent-msg-id'];
+        if (parentId) {
+            row.dataset.replyTo = parentId;
+            if (deletedIds.has(parentId)) {
+                msg.tags['reply-parent-msg-body'] = DELETED_TEXT;
+            }
+        }
         fillBadges(row);
 
         log.append(row);
@@ -315,6 +323,11 @@ window.startTwitchChat = function startTwitchChat(cfg) {
                 tags: msg.tags
             }
         }));
+
+        if (parentId && deletedIds.has(parentId)) {
+            hideQuotes();
+            setTimeout(hideQuotes, 1500);
+        }
     }
 
     /* own filters instead of Streamlabs': hidden nicks and !commands */
@@ -326,23 +339,70 @@ window.startTwitchChat = function startTwitchChat(cfg) {
         return hideCommands && /^\s*!/.test(msg.params[1] || '');
     }
 
-    function markDeleted(rows) {
-        rows.forEach(row => row.classList.add('deleted'));
+    /* ---------- deletions ----------
+       A deleted message disappears, and replies to it lose its text in the quote:
+       "сообщение удалено" instead (also for replies that arrive later). */
+
+    const DELETED_TEXT = 'сообщение удалено';
+    const seen = new Map();        // message id → author login (recent messages, also filtered ones)
+    const deletedIds = new Set();
+
+    function capped(collection, max) {
+        while (collection.size > max) {
+            const first = collection.keys().next().value;
+            collection.delete(first);
+        }
+    }
+
+    function remember(msg) {
+        seen.set(msg.tags.id, msg.prefix.split('!')[0].toLowerCase());
+        capped(seen, 1000);
+    }
+
+    /* quotes are inserted by the style's script, sometimes a moment later — so check twice */
+    function hideQuotes() {
+        log.querySelectorAll(':scope > div[data-reply-to]').forEach(row => {
+            if (!deletedIds.has(row.dataset.replyTo)) {
+                return;
+            }
+            const body = row.querySelector('.reply-body');
+            if (body && !body.dataset.gone) {
+                body.dataset.gone = '1';
+                body.textContent = DELETED_TEXT;
+                body.style.fontStyle = 'italic';
+            }
+        });
+    }
+
+    function deleteMessages(ids) {
+        ids.forEach(id => deletedIds.add(id));
+        capped(deletedIds, 1000);
+        ids.forEach(id => {
+            const row = rowById(id);
+            if (row) {
+                row.classList.add('deleted');
+            }
+        });
+        hideQuotes();
+        setTimeout(hideQuotes, 1500);
     }
 
     function onClear(msg) {
         if (msg.command === 'CLEARMSG') {
-            const row = msg.tags['target-msg-id'] && rowById(msg.tags['target-msg-id']);
-            if (row) {
-                markDeleted([row]);
+            if (msg.tags['target-msg-id']) {
+                deleteMessages([msg.tags['target-msg-id']]);
             }
             return;
         }
         /* CLEARCHAT: one viewer (timeout/ban) or the whole chat */
         const user = (msg.params[1] || '').toLowerCase();
-        const rows = [...log.querySelectorAll(':scope > div')]
-            .filter(row => !user || row.dataset.login === user);
-        markDeleted(rows);
+        const ids = [...seen].filter(([, login]) => !user || login === user).map(([id]) => id);
+        deleteMessages(ids);
+        log.querySelectorAll(':scope > div').forEach(row => {
+            if (!user || row.dataset.login === user) {
+                row.classList.add('deleted');
+            }
+        });
     }
 
     /* ---------- connection ---------- */
@@ -403,6 +463,9 @@ window.startTwitchChat = function startTwitchChat(cfg) {
                         ws.close();
                         break;
                     case 'PRIVMSG':
+                        if (msg.tags.id) {
+                            remember(msg);
+                        }
                         if (msg.tags.id && !rowById(msg.tags.id) && !filtered(msg)) {
                             draw(msg);
                         }
